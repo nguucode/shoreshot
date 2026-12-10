@@ -56,6 +56,7 @@ const ed = {
   wheelAcc: 0,
   pendingPaste: false, // wait for all modifiers to be released before pasting
   hudTimer: 0 as number,
+  escAt: 0, // time of the first Esc: a second one within ESC_WINDOW quits
   barSize: null as { w: number; h: number } | null, // the bars have a fixed size, measured once
   hintSize: null as { w: number; h: number } | null,
   resize: null as { edge: Edge; start: Box } | null, // dragging an edge/corner of the selection
@@ -88,8 +89,8 @@ const sizeReadout = $<HTMLSpanElement>('sizeReadout');
 const btnUndo = $<HTMLButtonElement>('btnUndo');
 const colorWrap = $('colorCustomWrap');
 const HINT = hint.textContent!;
-const WINDOW_HINT = 'Click a window · Drag to select an area · Esc to exit';
-const TEXT_HINT = 'Drag over the text to copy · Click for the whole screen · Esc to exit';
+const WINDOW_HINT = 'Click a window · Drag to select an area · Esc twice to exit';
+const TEXT_HINT = 'Drag over the text to copy · Click for the whole screen · Esc twice to exit';
 // ms: the overlay never waits longer than this for the OCR. Windows reads with tesseract.js (app-tauri/web/api.js):
 // about a second for a paragraph, but a whole screen full of text takes far longer than the system's OCR.
 const SCAN_TIMEOUT = navigator.platform.toLowerCase().includes('win') ? 30000 : 5000;
@@ -465,6 +466,16 @@ function showHud(msg: string, x: number, y: number, ms = 700): void {
   ed.hudTimer = window.setTimeout(() => hud.classList.add('hidden'), ms);
 }
 
+const ESC_WINDOW = 1500;
+/** Esc quits only when pressed twice: the first one shows a reminder, so one stray Esc can't lose a capture. */
+function escape(): void {
+  const now = performance.now();
+  if (now - ed.escAt < ESC_WINDOW) return window.api.close();
+  ed.escAt = now;
+  showHud('Press Esc again to quit', 0, 0, ESC_WINDOW);
+  hud.style.transform = 'translate(calc(50vw - 50%), 24px)'; // top center, where it's seen
+}
+
 function setTool(t: Tool): void {
   commitText();
   ed.tool = t;
@@ -823,7 +834,7 @@ function showSelectHelp(): void {
     'Drag over the content you want in one long image, or click a window to take all of it.',
     'Leave out what stays put while scrolling (title bars, sticky headers, chat input boxes) when you can.',
     'Next you scroll it yourself, slowly. ShoreShot stitches the pieces as you go.',
-  ], [['Esc', 'Exit']]);
+  ], [['Esc', 'Twice to exit']]);
   // Up front, where it is visible before selecting: moving content can't be stitched (Instagram feeds).
   setGuideStatus('Works on still content only. Videos, GIFs and animations inside the frame make it lose track: leave them out of the frame.', 'outside');
   placeGuide(null);
@@ -845,7 +856,7 @@ function startScroll(s: Box): void {
     'Keep the mouse inside the frame and scroll down with the wheel or trackpad.',
     'Scroll at a steady pace, without big flicks. Images still loading? Pause until they appear: ShoreShot takes the loaded version.',
     'The frame turns red when it loses track: scroll back up a little until it turns green, then carry on.',
-  ], [['Enter', 'Finish and check the result'], ['Esc', 'Cancel']]);
+  ], [['Enter', 'Finish and check the result'], ['Esc', 'Twice to cancel']]);
   setGuideStatus(SCROLL_STATUS.waiting(''), 'waiting');
   placeGuide(s);
   // Two frames so the screen really shows through before main grabs the first piece.
@@ -1211,7 +1222,7 @@ textInput.addEventListener('mousemove', (e) => {
 window.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
   const k = e.key.toLowerCase();
-  if (e.key === 'Escape') return window.api.close();
+  if (e.key === 'Escape') return escape();
   if (ed.phase === 'scrolling') {
     if (e.key === 'Enter') window.api.scroll.stop(); // main also takes Enter globally while scrolling
     return;
@@ -1278,6 +1289,7 @@ function reset(): void {
   ed.redo = [];
   ed.hover = null;
   ed.pendingPaste = false;
+  ed.escAt = 0;
   ed.scan = null;
   textInput.classList.add('hidden');
   hud.classList.add('hidden');
@@ -1336,7 +1348,7 @@ window.api.scroll.onStatus(onScrollStatus);
 window.api.scroll.onDone((d) => void onScrollDone(d));
 // The result's ⌘C / ⌘V / ⌘S / Esc arrive as global shortcuts (the app scrolled before may hold the keyboard).
 window.api.scroll.onKey((action) => {
-  if (action === 'esc') return ed.textEdit ? cancelText() : window.api.close();
+  if (action === 'esc') return ed.textEdit ? cancelText() : escape();
   if (ed.textEdit) commitText();
   void act(action === 'copy' ? window.api.copy : action === 'paste' ? window.api.copyPaste : window.api.save);
 });
