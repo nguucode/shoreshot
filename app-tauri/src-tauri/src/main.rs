@@ -996,7 +996,7 @@ fn scroll_start(app: AppHandle, x: f64, y: f64, w: f64, h: f64) {
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
         plat::scroll_passthrough(&a, Some(area));
-        take_scroll_keys(&a, &[("Enter", "stop"), ("Escape", "cancel")]);
+        take_scroll_keys(&a, &[("Enter", "stop"), ("Escape", "esc")]);
     });
     std::thread::spawn(move || scroll_loop(&app, frame, area, generation));
 }
@@ -1023,8 +1023,7 @@ fn take_scroll_keys(app: &AppHandle, keys: &[(&str, &'static str)]) {
 fn scroll_key(app: &AppHandle, action: &str) {
     match action {
         "stop" => scroll_stop(app.clone()),
-        "cancel" => hide(app),
-        // The result is open in the editor: the page runs these like its own keys.
+        // Esc (while scrolling too) and the result's keys: the page runs these like its own (Esc twice to quit).
         _ => {
             let _ = app.emit_to("overlay", "scroll:key", action);
         }
