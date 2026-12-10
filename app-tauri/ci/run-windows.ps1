@@ -69,6 +69,8 @@ public static class K {
 "@
 $VK = @{ Ctrl = 0x11; Shift = 0x10; X = 0x58; W = 0x57; R = 0x52; C = 0x43; S = 0x53; Two = 0x32; Enter = 0x0D; Esc = 0x1B }
 function Key([string[]]$names) { [K]::Chord([byte[]]($names | ForEach-Object { $VK[$_] })) }
+# Esc twice quits the overlay (the first Esc only shows a reminder).
+function Quit { Key Esc; Start-Sleep -Milliseconds 200; Key Esc }
 function Shot($name) { [K]::Shot((Join-Path $Out "$name.png")) }
 function WaitFor([scriptblock]$cond, $ms = 3000) {
   $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -117,19 +119,27 @@ function Suite($app, $p) {
   Start-Sleep 10
   $script:mem[$app] = Tree-Memory $p.Id
 
-  # 1. Hotkey -> overlay -> Esc, 6 times.
-  $shown = 0; $closed = 0
+  # 1. Hotkey -> overlay -> Esc twice, 6 times. The first time, one Esc must leave it open.
+  $shown = 0; $closed = 0; $stayed = $false
   for ($i = 1; $i -le 6; $i++) {
     Key Ctrl, Shift, X
     if (WaitFor { [K]::Overlay($id) }) { $shown++ }
     Start-Sleep -Milliseconds 700
-    if ($i -eq 2) { Shot "$app-overlay" }
-    Key Esc
+    if ($i -eq 1) {
+      Key Esc; Start-Sleep -Milliseconds 500
+      $stayed = [K]::Overlay($id)
+      Shot "$app-esc-once"
+      Key Esc
+    } else {
+      if ($i -eq 2) { Shot "$app-overlay" }
+      Quit
+    }
     if (WaitFor { -not [K]::Overlay($id) }) { $closed++ }
     Start-Sleep -Milliseconds 1200
   }
   Check $app 'Hotkey shows the overlay (6x)' ($shown -eq 6) "$shown/6"
-  Check $app 'Esc closes it (6x)' ($closed -eq 6) "$closed/6"
+  Check $app 'One Esc keeps it open' $stayed
+  Check $app 'Esc twice closes it (6x)' ($closed -eq 6) "$closed/6"
 
   # 2. Select an area, draw a rectangle, Ctrl+C = copy. 500x350 at 100 %.
   [System.Windows.Forms.Clipboard]::Clear()
@@ -195,7 +205,7 @@ function Suite($app, $p) {
   Shot "$app-copy-text"
   Key Ctrl, C
   $hidden = WaitFor { -not [K]::Overlay($id) } 10000 # the first scan starts the OCR worker; closes 700 ms after copying
-  if (-not $hidden) { Key Esc; WaitFor { -not [K]::Overlay($id) } | Out-Null }
+  if (-not $hidden) { Quit; WaitFor { -not [K]::Overlay($id) } | Out-Null }
   Start-Sleep -Milliseconds 500
   $form.Close()
   $text = [System.Windows.Forms.Clipboard]::GetText()
@@ -206,7 +216,7 @@ function Suite($app, $p) {
   # The full scrolling test is in git history (v2.3.0) for when it comes back.
   Key Ctrl, Shift, S
   $shown = WaitFor { [K]::Overlay($id) } 1500
-  if ($shown) { Key Esc; WaitFor { -not [K]::Overlay($id) } | Out-Null }
+  if ($shown) { Quit; WaitFor { -not [K]::Overlay($id) } | Out-Null }
   Check $app 'Scrolling capture is off: its hotkey does nothing' (-not $shown)
 
   $script:after[$app] = Tree-Memory $p.Id
@@ -237,7 +247,7 @@ $p = Start-Process $Exe -PassThru
 Suite 'tauri' $p
 Take-Log $TauriLog tauri-capture.log
 
-# Tauri with a MessageBox open on its main thread (the v1.0.0 freeze setup): hotkey, Esc, dialog intact.
+# Tauri with a MessageBox open on its main thread (the v1.0.0 freeze setup): hotkey, Esc twice, dialog intact.
 $env:SHORESHOT_TEST_MODAL = '1'
 $p = Start-Process $Exe -PassThru
 Remove-Item env:SHORESHOT_TEST_MODAL
@@ -249,12 +259,12 @@ Key Ctrl, Shift, X
 $shown = WaitFor { [K]::Overlay($id) }
 Start-Sleep -Milliseconds 700
 Shot 'tauri-modal-overlay'
-Key Esc
+Quit
 $closed = WaitFor { -not [K]::Overlay($id) }
 Start-Sleep -Milliseconds 500
 $intact = [K]::FindWindow([NullString]::Value, 'ShoreShot modal test') -ne [IntPtr]::Zero
 Shot 'tauri-modal-after-esc'
-Check 'tauri' 'MessageBox open: overlay shows, Esc closes, dialog intact' ($modal -and $shown -and $closed -and $intact) "dialog $modal, shown $shown, closed $closed, intact $intact"
+Check 'tauri' 'MessageBox open: overlay shows, Esc twice closes, dialog intact' ($modal -and $shown -and $closed -and $intact) "dialog $modal, shown $shown, closed $closed, intact $intact"
 & taskkill /PID $p.Id /T /F 2>&1 | Out-Null
 Take-Log $TauriLog tauri-modal.log
 
